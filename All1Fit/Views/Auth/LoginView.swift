@@ -1,6 +1,5 @@
 import SwiftUI
 import AuthenticationServices
-import LocalAuthentication
 
 // MARK: - Auth Mode
 enum AuthMode: String, CaseIterable {
