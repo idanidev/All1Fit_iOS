@@ -172,7 +172,7 @@ struct SettingsView: View {
 
                                 Divider().overlay(Color.all1FitBackground)
 
-                                Link(destination: URL(string: "mailto:support@all1fit.com")!) {
+                                Link(destination: URL(string: "mailto:idanideveloper@gmail.com")!) {
                                     SettingsRow(
                                         icon: "envelope.fill", title: "Contactar",
                                         color: .all1FitSuccess
