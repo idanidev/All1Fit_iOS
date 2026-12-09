@@ -29,8 +29,6 @@
 	<false/>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<key>NSFaceIDUsageDescription</key>
-	<string>All1Fit usa Face ID para iniciar sesión de forma rápida y segura</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>All1Fit lee tus entrenamientos para mostrar tu actividad.</string>
 	<key>NSHealthUpdateUsageDescription</key>
