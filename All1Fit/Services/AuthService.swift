@@ -292,22 +292,89 @@ class AuthService: ObservableObject {
     }
     
     // MARK: - Delete Account
+    /// Subcolecciones que la app escribe bajo `/users/{uid}`. Si se añade una
+    /// colección nueva en algún servicio, debe añadirse aquí para que el borrado
+    /// de cuenta elimine todos los datos del usuario.
+    private static let userSubcollections = [
+        "ejercicios",        // EjercicioService, GymSessionService, PhoneConnectivityService
+        "workoutResults",    // WorkoutService, PhoneConnectivityService
+        "workouts",          // UserWorkoutService
+        "tabatas",           // TabataService, PhoneConnectivityService
+        "tabataResults",     // TabataService
+        "gymRoutines",       // GymRoutineService
+        "gymSessions",       // GymSessionService
+        "bodyMeasurements",  // BodyMeasurementService
+        "customExercises",   // CustomExerciseService
+        "settings"           // CustomExerciseService (exerciseFavorites)
+    ]
+
+    /// Máximo de operaciones por WriteBatch en Firestore.
+    private static let firestoreBatchLimit = 500
+
+    /// Firebase exige un inicio de sesión reciente (~5 min) para borrar el usuario
+    /// de Auth. Se comprueba ANTES de borrar datos para no dejar una cuenta viva
+    /// sin datos si `user.delete()` fallara por `requiresRecentLogin`.
+    private static let recentLoginWindow: TimeInterval = 4 * 60
+
     func deleteAccount() async throws {
         guard let user = user else { return }
         let userId = user.uid
-        
-        // 1. Delete user document from Firestore (and subcollections ideally, but simple link is acceptable for V1)
-        try await db.collection("users").document(userId).delete()
-        
-        // 2. Delete user from Firebase Auth
-        // Note: This requires recent login. If it fails (requires-recent-login), we handle it in UI/Service.
-        try await user.delete()
-        
-        // 3. Clear local state
+
+        // 0. Comprobar que el login es reciente antes de tocar ningún dato
+        guard let lastSignIn = user.metadata.lastSignInDate,
+              Date().timeIntervalSince(lastSignIn) < Self.recentLoginWindow else {
+            throw AuthError.requiresRecentLogin
+        }
+
+        // 1. Borrar todas las subcolecciones del usuario (en lotes)
+        let userRef = db.collection("users").document(userId)
+        for name in Self.userSubcollections {
+            try await deleteAllDocuments(in: userRef.collection(name))
+        }
+
+        // 2. Borrar el documento del usuario
+        try await userRef.delete()
+
+        // 3. Borrar el usuario de Firebase Auth (requiere login reciente)
+        do {
+            try await user.delete()
+        } catch let error as NSError {
+            if AuthErrorCode(rawValue: error.code) == .requiresRecentLogin {
+                throw AuthError.requiresRecentLogin
+            }
+            throw error
+        }
+
+        // 4. Limpiar estado y credenciales locales
+        if let email = user.email {
+            KeychainHelper.deletePassword(for: email)
+        }
+        UserDefaults.standard.removeObject(forKey: "lastEmail")
+        GIDSignIn.sharedInstance.signOut()
         self.user = nil
         self.isAuthenticated = false
-        
-        logger.info("User account deleted successfully")
+
+        logger.info("User account and all user data deleted successfully")
+    }
+
+    /// Borra todos los documentos de una colección en lotes de hasta 500
+    /// (límite de WriteBatch). Lee del servidor para no dejar documentos que
+    /// no estén en la caché offline; sin conexión falla antes de borrar la cuenta.
+    private func deleteAllDocuments(in collection: CollectionReference) async throws {
+        while true {
+            let snapshot = try await collection
+                .limit(to: Self.firestoreBatchLimit)
+                .getDocuments(source: .server)
+            guard !snapshot.documents.isEmpty else { return }
+
+            let batch = db.batch()
+            for document in snapshot.documents {
+                batch.deleteDocument(document.reference)
+            }
+            try await batch.commit()
+
+            if snapshot.documents.count < Self.firestoreBatchLimit { return }
+        }
     }
     
     // MARK: - Helpers
@@ -346,11 +413,13 @@ class AuthService: ObservableObject {
 private enum AuthError: LocalizedError {
     case invalidCredentials
     case invalidToken
+    case requiresRecentLogin
     
     var errorDescription: String? {
         switch self {
         case .invalidCredentials: return "Credenciales inválidas"
         case .invalidToken: return "Token inválido"
+        case .requiresRecentLogin: return "Por seguridad, cierra sesión y vuelve a iniciarla antes de eliminar tu cuenta."
         }
     }
 }
